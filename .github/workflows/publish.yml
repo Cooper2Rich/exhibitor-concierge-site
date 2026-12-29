@@ -1,10 +1,10 @@
 name: Publish site
 
-# Runs here because Actions is free on public repos. Logs are public, so
+# Production Vercel builds push a tag here to trigger publishing. Logs are public, so
 # build and test output is hidden: a failing test could print private data.
 on:
-  schedule:
-    - cron: '*/10 * * * *'
+  push:
+    tags: ['pages-publish/*']
   workflow_dispatch:
 
 permissions:
@@ -16,13 +16,15 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           path: site
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Cooper2Rich/exhibitor-concierge
           ref: main
@@ -37,7 +39,7 @@ jobs:
           if [ "$sha" != "$(cat site/.source-commit 2>/dev/null)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.check.outputs.changed
         with:
           node-version: 24
