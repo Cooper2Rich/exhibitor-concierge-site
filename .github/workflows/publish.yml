@@ -1,0 +1,69 @@
+name: Publish site
+
+# Runs here because Actions is free on public repos. Logs are public, so
+# build and test output is hidden: a failing test could print private data.
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: site
+      - uses: actions/checkout@v7
+        with:
+          repository: Cooper2Rich/exhibitor-concierge
+          ref: main
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          persist-credentials: false
+          path: source
+      - name: Check for new source
+        id: check
+        run: |
+          sha=$(git -C source rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ "$sha" != "$(cat site/.source-commit 2>/dev/null)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.check.outputs.changed
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build and check for private data
+        if: steps.check.outputs.changed
+        working-directory: source
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          npm ci > /dev/null 2>&1 || { echo "::error::Install failed"; exit 1; }
+          npm run build:hosted > /dev/null 2>&1 || { echo "::error::Build failed. Run npm run build:hosted locally."; exit 1; }
+          npx playwright test tests/hosted.spec.ts > /dev/null 2>&1 || { echo "::error::Page test failed. Run it locally for details."; exit 1; }
+      - name: Publish
+        if: steps.check.outputs.changed
+        working-directory: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          cp ../source/hosted/index.html index.html
+          echo "$SHA" > .source-commit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html .source-commit
+          git commit -q -m "Publish site"
+          git push -q
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
